@@ -1,0 +1,13 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - ${ENV_FILE:-.env}
+    volumes:
+      - voice_agent_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  voice_agent_data:
