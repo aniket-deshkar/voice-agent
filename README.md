@@ -4,6 +4,11 @@ An outbound AI voice assistant for generic appointment reminders. It can confirm
 
 This repository is an independent personal educational project created to demonstrate voice AI, backend architecture, API integration, observability, and software-engineering concepts using publicly available technologies. Its use case, architecture, data models, prompts, workflows, and implementation are designed specifically for this repository and are not derived from proprietary employer or client systems.
 
+## Problem Statement
+
+Service teams spend substantial time making repetitive appointment-reminder calls and manually recording confirmations, cancellations, callback requests, and rescheduling intent. Missed calls and inconsistent updates can leave appointment records unreliable, while an unconstrained voice model may make unauthorized promises or change data incorrectly. This project addresses that problem with a guarded voice workflow in which conversation handling is separated from typed, validated appointment state changes.
+
+
 ## Overview
 
 The application is a local-first modular monolith. Vapi orchestrates voice conversations and telephony integration can be supplied through Twilio. FastAPI owns appointment rules, durable local records, voice-tool endpoints, provider callbacks, and observability boundaries.
