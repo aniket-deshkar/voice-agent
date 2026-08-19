@@ -4,7 +4,7 @@ from app.core.exceptions import NotFoundError
 from app.db.models import CallRecord
 from app.domain.enums import CallStatus
 from app.integrations.langfuse import LangfuseTelemetry
-from app.integrations.vapi import OutboundCallRequest, VapiProvider
+from app.integrations.voice import OutboundCallRequest, VoiceProvider
 from app.repositories.call_repository import CallRepository
 from app.services.appointment_service import AppointmentService
 
@@ -14,12 +14,12 @@ class CallService:
         self,
         call_repository: CallRepository,
         appointment_service: AppointmentService,
-        vapi: VapiProvider,
+        voice_provider: VoiceProvider,
         telemetry: LangfuseTelemetry,
     ) -> None:
         self.call_repository = call_repository
         self.appointment_service = appointment_service
-        self.vapi = vapi
+        self.voice_provider = voice_provider
         self.telemetry = telemetry
 
     async def start(self, appointment_id: UUID) -> CallRecord:
@@ -28,7 +28,7 @@ class CallService:
             CallRecord(appointment_id=appointment.id, status=CallStatus.QUEUED)
         )
         with self.telemetry.span("outbound-appointment-call", {"call_id": str(call.id)}):
-            provider_call_id = await self.vapi.create_outbound_call(
+            provider_call_id = await self.voice_provider.create_outbound_call(
                 OutboundCallRequest(
                     customer_phone=appointment.customer_phone,
                     customer_name=appointment.customer_name,
@@ -48,7 +48,9 @@ class CallService:
             raise NotFoundError("Call was not found.")
         return call
 
-    async def update_provider_status(self, provider_call_id: str, status: CallStatus) -> CallRecord | None:
+    async def update_provider_status(
+        self, provider_call_id: str, status: CallStatus
+    ) -> CallRecord | None:
         call = await self.call_repository.get_by_provider_id(provider_call_id)
         if call is None:
             return None

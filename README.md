@@ -1,145 +1,256 @@
-# AI Voice Appointment Assistant
+# Platform-Neutral AI Voice Appointment Assistant
 
-An outbound AI voice assistant for generic appointment reminders. It can confirm, cancel, capture a rescheduling request, or arrange a human callback while keeping appointment state changes inside a typed FastAPI backend.
+A local-first FastAPI backend for outbound appointment-reminder voice agents. It keeps appointment state changes behind typed APIs, supports multiple voice platforms through adapters and normalized contracts, and uses OpenAI GPT-5.6 Luna (`gpt-5.6-luna`) as the default application LLM.
 
-This repository is an independent personal educational project created to demonstrate voice AI, backend architecture, API integration, observability, and software-engineering concepts using publicly available technologies. Its use case, architecture, data models, prompts, workflows, and implementation are designed specifically for this repository and are not derived from proprietary employer or client systems.
+This is an independent personal educational project built with public technologies and generic requirements. It is not derived from an employer, client, or proprietary system.
 
 ## Problem Statement
 
-Service teams spend substantial time making repetitive appointment-reminder calls and manually recording confirmations, cancellations, callback requests, and rescheduling intent. Missed calls and inconsistent updates can leave appointment records unreliable, while an unconstrained voice model may make unauthorized promises or change data incorrectly. This project addresses that problem with a guarded voice workflow in which conversation handling is separated from typed, validated appointment state changes.
+Service teams spend time making repetitive reminder calls and manually recording confirmations, cancellations, callback requests, and rescheduling intent. Provider-specific code also makes a voice workflow expensive to migrate. This project separates four concerns:
 
+- Voice transport and outbound-call initiation
+- LLM inference
+- Validated appointment operations
+- Provider event ingestion and observability
 
-## Overview
-
-The application is a local-first modular monolith. Vapi orchestrates voice conversations and telephony integration can be supplied through Twilio. FastAPI owns appointment rules, durable local records, voice-tool endpoints, provider callbacks, and observability boundaries.
+The same domain and API contracts remain in place when the voice platform or LLM provider changes.
 
 ## Architecture
 
-```text
-User <-> Twilio <-> Vapi Voice Agent <-> Groq
-                          |
-                          v
-                    FastAPI Backend <-> SQLite
-                          |
-                          v
-                       Langfuse
+```mermaid
+flowchart TD
+    P["Voice platform"] -->|"normalized call contract"| API["FastAPI backend"]
+    P -->|"agent messages"| AG["Agent endpoint"]
+    P -->|"tool calls"| TOOLS["Appointment tools"]
+    P -->|"normalized events"| WH["Webhook boundary"]
+    API --> DB[("SQLite")]
+    AG --> LLM["LLM adapter"]
+    LLM --> OAI["GPT-5.6 Luna"]
+    LLM -.-> ALT["Groq or local mock"]
+    TOOLS --> DB
+    WH --> DB
 ```
 
-The full editable and rendered diagrams are in [docs/architecture](docs/architecture) and [docs/images](docs/images).
+The backend includes three outbound voice adapters:
 
-## Features
-
-- Outbound appointment-reminder call initiation through a dedicated Vapi adapter
-- Appointment confirmation, cancellation, rescheduling-request, and human-callback transitions
-- Typed REST APIs with Swagger UI and ReDoc
-- SQLite persistence through SQLAlchemy's async interface
-- Vapi webhook validation, provider-event mapping, and duplicate-event protection
-- Vapi, Groq, and Langfuse integration boundaries
-- Structured application logging and request IDs
-- System prompt and tool endpoints that keep database writes out of the LLM
-- Unit and integration tests for key domain and API paths
-
-## Technology Stack
-
-| Technology | Purpose |
+| Adapter | Purpose |
 | --- | --- |
-| Python 3.12+ / FastAPI | Typed async backend and OpenAPI API surface |
-| SQLAlchemy / SQLite | Local persistence |
-| Vapi | Voice-agent and outbound-call orchestration |
-| Twilio | Telephony number integration when configured in Vapi |
-| Groq | Isolated app-owned LLM access |
-| Langfuse | Best-effort LLM and call observability |
-| Docker Compose | Minimal local runtime |
+| `mock` | Credential-free local development and deterministic tests |
+| `vapi` | Backward-compatible direct Vapi outbound calls |
+| `http` | Normalized HTTP contract for another vendor API or a thin vendor gateway |
+
+The HTTP adapter keeps vendor mapping and authentication outside the application domain. Adding a native adapter only requires implementing `VoiceProvider` and registering it in `build_voice_provider`; appointment services do not change.
+
+## Key Features
+
+- OpenAI Responses API adapter with `gpt-5.6-luna` as the default model
+- Platform-neutral `POST /api/v1/agent/respond` endpoint
+- `VoiceProvider` and `LLMProvider` contracts with configuration-based selection
+- Credential-free mock voice and LLM providers
+- Direct Vapi adapter retained for existing setups
+- Generic HTTP outbound-call adapter for vendor gateways
+- Normalized, idempotent webhook endpoint for any voice platform
+- Existing Vapi webhook endpoint retained for backward compatibility
+- Typed confirm, cancel, reschedule-request, and callback tools
+- Async SQLAlchemy/SQLite persistence
+- Optional Langfuse telemetry
+- Unit and integration tests that make no paid API calls
 
 ## Repository Structure
 
 ```text
 app/
-  api/routes/       HTTP routes and voice-tool endpoints
-  core/             settings, logging, exceptions
+  api/routes/       Agent, call, webhook, appointment, and tool endpoints
+  core/             Settings, logging, and exceptions
   db/               SQLAlchemy models and session lifecycle
-  domain/           appointment and call state definitions
-  integrations/     Vapi, Groq, Langfuse adapters
-  repositories/     persistence operations
-  services/         business orchestration
-tests/              unit and integration tests
-docs/               technical design, editable Draw.io files, PNG diagrams
+  domain/           Appointment and call state definitions
+  integrations/     Voice-platform, OpenAI, Groq, Vapi, and telemetry adapters
+  repositories/     Persistence operations
+  schemas/          Public request and response contracts
+  services/         Provider-independent business orchestration
+tests/              Unit and integration tests
+docs/               Technical design and editable Draw.io assets
 ```
 
-## How It Works
+## Default Model
 
-1. An API client creates an appointment using synthetic customer data.
-2. `POST /api/v1/calls` creates a local call record and asks Vapi to place an outbound call.
-3. Vapi receives appointment variables and conducts the configured conversation.
-4. Vapi tools invoke FastAPI-owned endpoints to read or update the appointment.
-5. The appointment service validates its state transition before SQLite is changed.
-6. Vapi callbacks update the local call lifecycle, and Langfuse receives non-sensitive operational trace metadata when configured.
+The application LLM defaults to:
 
-## Voice Call Flow
+```dotenv
+LLM_PROVIDER=openai
+OPENAI_MODEL=gpt-5.6-luna
+OPENAI_REASONING_EFFORT=low
+```
 
-The configured assistant identifies itself as automated and asks whether the appointment should be confirmed. It may only:
+`gpt-5.6-luna` is invoked through the OpenAI Responses API. The API key is read only from `OPENAI_API_KEY`; no secret is hard-coded.
 
-- Remind a customer about a configured appointment
-- Confirm or cancel it
-- Capture a rescheduling request without inventing open times
-- Request a human callback
-- Answer configured appointment details
+The backend can build, start, and run its test suite without paid credentials. For a fully offline agent-response demo, set `LLM_PROVIDER=mock`. Selecting OpenAI without a key only raises a safe provider error when `/api/v1/agent/respond` is called.
 
-It must not collect payment details, give medical advice, enter financial conversations, or claim to be human.
+## Quick Start
 
-## Prerequisites
-
-- Docker Desktop with Docker Compose, or Python 3.12+
-- A Vapi account and outbound-capable phone-number configuration
-- Twilio credentials only when they are required by the selected Vapi telephony configuration
-- Optional Groq and Langfuse accounts for their respective integrations
-
-## Local Setup
+### Docker
 
 ```bash
 cp .env.example .env
+docker compose up --build
 ```
 
-Populate `.env` with your own credentials. Never commit this file.
-
-For a Python workflow:
+### Python
 
 ```bash
 python -m venv .venv
+```
+
+Windows:
+
+```powershell
 .venv\Scripts\python -m pip install -e .
 .venv\Scripts\uvicorn app.main:app --reload
 ```
 
-## Environment Variables
-
-| Variable | Description |
-| --- | --- |
-| `DATABASE_URL` | Async SQLite URL; defaults to a local `data/` database |
-| `VAPI_API_KEY` | Vapi API key for outbound call creation |
-| `VAPI_ASSISTANT_ID` | Vapi assistant configured with the supplied guardrails and tools |
-| `VAPI_PHONE_NUMBER_ID` | Vapi outbound phone-number identifier |
-| `VAPI_WEBHOOK_SECRET` | Shared secret used to validate callbacks when configured |
-| `TWILIO_*` | Credentials and number for Vapi's selected Twilio telephony integration |
-| `GROQ_API_KEY`, `GROQ_MODEL` | Groq adapter configuration |
-| `LANGFUSE_*` | Optional Langfuse tracing configuration |
-
-## Docker Setup
+Linux/macOS:
 
 ```bash
-docker compose up --build
+.venv/bin/python -m pip install -e .
+.venv/bin/uvicorn app.main:app --reload
 ```
 
-The Compose profile runs only the API container and a named SQLite volume. Vapi, Twilio, Groq, and Langfuse remain external services. No Kubernetes, queues, caches, or additional database servers are required.
-
-## Running the Application
-
-After startup, open:
+Open:
 
 - Swagger UI: `http://localhost:8000/docs`
 - ReDoc: `http://localhost:8000/redoc`
 - Health: `http://localhost:8000/health`
 
-## API Usage
+## Configuration
+
+### Core and voice platform
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | Local SQLite | Async database URL |
+| `VOICE_PROVIDER` | `mock` | `mock`, `vapi`, or `http` |
+| `VOICE_PLATFORM_CALL_URL` | Empty | Normalized outbound endpoint used by the HTTP adapter |
+| `VOICE_PLATFORM_API_KEY` | Empty | Optional bearer token for the HTTP adapter |
+| `VOICE_WEBHOOK_SECRET` | Empty | Optional HMAC SHA-256 secret for normalized callbacks |
+| `VAPI_API_KEY` | Empty | Direct Vapi adapter credential |
+| `VAPI_ASSISTANT_ID` | Empty | Vapi assistant ID |
+| `VAPI_PHONE_NUMBER_ID` | Empty | Vapi outbound number ID |
+| `VAPI_WEBHOOK_SECRET` | Empty | Optional Vapi callback HMAC secret |
+
+### LLM and observability
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `LLM_PROVIDER` | `openai` | `openai`, `groq`, or `mock` |
+| `OPENAI_API_KEY` | Empty | OpenAI API credential |
+| `OPENAI_MODEL` | `gpt-5.6-luna` | OpenAI model ID |
+| `OPENAI_REASONING_EFFORT` | `low` | Reasoning effort for latency-sensitive voice turns |
+| `GROQ_API_KEY` | Empty | Optional Groq credential |
+| `GROQ_MODEL` | `llama-3.1-8b-instant` | Optional Groq model |
+| `LANGFUSE_*` | Empty | Optional Langfuse tracing configuration |
+
+## Platform-Neutral Contracts
+
+### Agent response
+
+Voice platforms that can call a custom backend send the conversation to:
+
+```http
+POST /api/v1/agent/respond
+Content-Type: application/json
+```
+
+```json
+{
+  "messages": [
+    {"role": "system", "content": "You are an appointment reminder assistant."},
+    {"role": "user", "content": "Please confirm my appointment."}
+  ]
+}
+```
+
+The response identifies the effective provider and model:
+
+```json
+{
+  "data": {
+    "content": "Your appointment is confirmed.",
+    "provider": "openai",
+    "model": "gpt-5.6-luna"
+  },
+  "meta": {"request_id": "00000000-0000-0000-0000-000000000000"}
+}
+```
+
+### Outbound call
+
+`POST /api/v1/calls` remains stable regardless of `VOICE_PROVIDER`. With `VOICE_PROVIDER=http`, the application sends this body to `VOICE_PLATFORM_CALL_URL`:
+
+```json
+{
+  "customer_phone": "+15551234567",
+  "customer_name": "Alex",
+  "appointment_id": "<uuid>",
+  "appointment_reference": "APT-DEMO-001",
+  "appointment_type": "Vehicle Service",
+  "scheduled_for": "2026-09-15T11:00:00+05:30"
+}
+```
+
+The configured endpoint returns:
+
+```json
+{"call_id": "vendor-call-id"}
+```
+
+### Normalized webhook
+
+Map a provider callback to:
+
+```http
+POST /api/v1/webhooks/platform/{provider}
+Content-Type: application/json
+X-Voice-Signature: <optional HMAC-SHA256 hex digest>
+```
+
+```json
+{
+  "event_id": "evt-123",
+  "event_type": "call.status",
+  "call_id": "vendor-call-id",
+  "status": "in_progress"
+}
+```
+
+Allowed statuses are `queued`, `initiated`, `in_progress`, `ended`, and `failed`. Event identity is scoped to the provider and stored idempotently.
+
+## Connecting a Voice Platform
+
+1. Configure the platform to use `POST /api/v1/agent/respond` for app-owned LLM turns when it supports a custom LLM/backend URL.
+2. Register the appointment tool endpoints under `/api/v1/tools/appointments/{appointment_id}`.
+3. Choose an outbound integration:
+   - `VOICE_PROVIDER=vapi` for the included direct Vapi adapter.
+   - `VOICE_PROVIDER=http` for a platform API or thin mapping gateway.
+   - Implement `VoiceProvider` for a native adapter when the vendor needs a custom SDK or protocol.
+4. Map provider status callbacks to `/api/v1/webhooks/platform/{provider}`.
+5. Set `VOICE_WEBHOOK_SECRET` and sign the exact request body when the platform or gateway supports shared-secret HMAC validation.
+
+This approach works with hosted voice platforms, SIP/telephony gateways, and self-hosted voice pipelines without placing vendor payloads inside appointment services.
+
+## Vapi Backward Compatibility
+
+Set:
+
+```dotenv
+VOICE_PROVIDER=vapi
+VAPI_API_KEY=...
+VAPI_ASSISTANT_ID=...
+VAPI_PHONE_NUMBER_ID=...
+```
+
+Existing callbacks continue to use `POST /api/v1/webhooks/vapi`. Appointment tools and `app/prompts.py` are unchanged.
+
+## API Example
 
 Create a synthetic appointment:
 
@@ -155,7 +266,7 @@ curl -X POST http://localhost:8000/api/v1/appointments \
   }'
 ```
 
-Initiate a call with the returned appointment ID:
+Start the outbound call with the returned appointment ID:
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/calls \
@@ -163,70 +274,35 @@ curl -X POST http://localhost:8000/api/v1/calls \
   -d '{"appointment_id": "<appointment-uuid>"}'
 ```
 
-Success responses have `data` and `meta.request_id`. Errors use a stable code and a safe message.
-
-## Configuring Vapi
-
-1. Create an assistant in Vapi and use `app/prompts.py` as the system-prompt source.
-2. Configure outbound telephony and set its assistant and phone-number IDs in `.env`.
-3. Define server tools for appointment lookup and the following FastAPI endpoints: confirm, cancel, reschedule, and callback under `/api/v1/tools/appointments/{appointment_id}`.
-4. Configure the Vapi webhook URL as `https://<public-tunnel>/api/v1/webhooks/vapi`.
-5. If a webhook secret is configured, send the HMAC SHA-256 hexadecimal signature in `X-Vapi-Signature`.
-
-## Configuring Twilio
-
-Use Twilio only for the Vapi telephony configuration that supplies your outbound calling number. The backend does not make duplicate direct-Twilio call requests. Store any required Twilio values in `.env`.
-
-## Configuring Groq
-
-Set `GROQ_API_KEY` and a supported `GROQ_MODEL`. The Groq adapter isolates the Chat Completions HTTP integration, model selection, timeouts, and provider errors. Vapi may also use a model configured in its own console; do not expose Groq credentials in prompts or client-side code.
-
-## Configuring Langfuse
-
-Set `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and `LANGFUSE_HOST`. Verify traces in the Langfuse project after a call request. Application functionality continues if telemetry is unavailable. Traces should use operational IDs and avoid secrets or unnecessary personal data.
-
 ## Testing
 
+The automated suite uses `httpx.MockTransport`, the local mock provider, and dependency overrides. It never contacts OpenAI, Vapi, Groq, Twilio, or another paid service.
+
 ```bash
-.venv\Scripts\python -m pytest -q
-.venv\Scripts\ruff check app tests
+python -m pytest -q
+ruff check app tests
 ```
 
-Manual test guide:
+## Security
 
-1. Start the API with Docker Compose and verify `/health`.
-2. Create an appointment using synthetic data.
-3. Initiate a call after configuring Vapi and its telephony number.
-4. Use a secure development tunnel for the webhook URL because Vapi and Twilio cannot call `localhost` directly.
-5. Review API logs, the Vapi and Twilio dashboards, and Langfuse traces.
+- Keep `.env` local and rotate any exposed key.
+- Terminate public webhook traffic behind TLS.
+- Configure HMAC verification for normalized and Vapi callbacks.
+- Authenticate tool and agent endpoints before exposing them beyond a development environment.
+- Do not log provider tokens, raw call audio, or unnecessary personal data.
+- Keep database mutations in typed tools rather than free-form model output.
 
-## Architecture Documentation
+## Documentation
 
 - [Technical design document](docs/Voice_AI_Appointment_Assistant_Technical_Design.docx)
-- [Editable Draw.io architecture diagrams](docs/architecture)
-- [PNG diagram exports](docs/images)
+- [Editable Draw.io diagrams](docs/architecture)
+- [Rendered diagrams](docs/images)
 
-## Security Considerations
+The detailed design assets show the included Vapi reference integration. The contracts documented above are the current platform-neutral extension points.
 
-- Keep `.env` local and rotate provider keys if exposure is suspected.
-- Validate and deduplicate webhook input before domain processing.
-- Do not log raw credentials, tokens, or unnecessary appointment details.
-- Treat voice-tool endpoints as an integration boundary; production deployments should add provider-specific request authentication and network controls.
+## Cost and Local-First Operation
 
-## Cost Considerations
-
-SQLite and Docker Compose keep local costs low. Vapi, Twilio, Groq, and Langfuse offer their own trial or free-tier terms, which may change. Phone calls and provider usage can incur costs beyond available allowances; consult each provider's current pricing before testing.
-
-## Limitations
-
-- The project uses a simple rescheduling-request workflow rather than an availability engine.
-- A secure tunnel is required for public webhook testing from a local machine.
-- The local SQLite profile is intended for low-concurrency personal development.
-- End-to-end phone-call validation depends on credentials and provider configuration supplied by the operator.
-
-## Disclaimer
-
-This is an independent personal educational project built with publicly available technologies and generic domain requirements. It does not represent an employer, client, or proprietary system.
+The default voice provider is the local mock, and all tests are credential-free. SQLite and Docker Compose require no cloud deployment. Real phone calls, hosted voice platforms, OpenAI, Groq, Twilio, Vapi, or managed Langfuse may incur usage charges under their current provider terms.
 
 ## License
 

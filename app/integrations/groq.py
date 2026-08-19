@@ -10,10 +10,12 @@ class GroqProvider:
     """Isolated Groq Chat Completions client for app-owned LLM tasks."""
 
     endpoint = "https://api.groq.com/openai/v1/chat/completions"
+    name = "groq"
 
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self.settings = settings
         self.client = client
+        self.model = settings.groq_model
 
     async def generate(self, messages: Sequence[dict[str, str]]) -> str:
         if not self.settings.groq_api_key:
@@ -24,7 +26,11 @@ class GroqProvider:
             response = await client.post(
                 self.endpoint,
                 headers={"Authorization": f"Bearer {self.settings.groq_api_key}"},
-                json={"model": self.settings.groq_model, "messages": list(messages), "temperature": 0.2},
+                json={
+                    "model": self.settings.groq_model,
+                    "messages": list(messages),
+                    "temperature": 0.2,
+                },
             )
             response.raise_for_status()
             content = response.json()["choices"][0]["message"]["content"]

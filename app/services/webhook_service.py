@@ -1,3 +1,4 @@
+import hashlib
 from typing import Any
 
 from app.db.models import WebhookEventRecord
@@ -13,24 +14,42 @@ class WebhookService:
         self.webhooks = webhooks
         self.calls = calls
 
+    async def process(
+        self,
+        provider: str,
+        event_id: str,
+        event_type: str,
+        provider_call_id: str,
+        status: CallStatus | None,
+    ) -> bool:
+        is_new = await self.webhooks.record_once(
+            WebhookEventRecord(
+                provider=provider,
+                provider_event_id=hashlib.sha256(f"{provider}:{event_id}".encode()).hexdigest(),
+                event_type=event_type,
+            )
+        )
+        if not is_new:
+            return False
+        if status is not None:
+            record = await self.calls.get_by_provider_id(provider_call_id)
+            if record:
+                record.status = status
+                await self.calls.save(record)
+        return True
+
     async def process_vapi(self, message: dict[str, Any]) -> bool:
         event_type = str(message.get("type", "unknown"))
         event_id = str(message.get("id") or message.get("timestamp") or "")
         if not event_id:
             raise ValueError("Vapi webhook message is missing an event identifier.")
-        is_new = await self.webhooks.record_once(
-            WebhookEventRecord(provider="vapi", provider_event_id=event_id, event_type=event_type)
-        )
-        if not is_new:
-            return False
-
         call = message.get("call")
         if not isinstance(call, dict):
-            return True
+            return await self.process("vapi", event_id, event_type, event_id, None)
         provider_call_id = call.get("id")
         provider_status = call.get("status")
         if not isinstance(provider_call_id, str) or not isinstance(provider_status, str):
-            return True
+            return await self.process("vapi", event_id, event_type, event_id, None)
         status_map = {
             "queued": CallStatus.QUEUED,
             "ringing": CallStatus.INITIATED,
@@ -39,9 +58,4 @@ class WebhookService:
             "failed": CallStatus.FAILED,
         }
         status = status_map.get(provider_status)
-        if status:
-            record = await self.calls.get_by_provider_id(provider_call_id)
-            if record:
-                record.status = status
-                await self.calls.save(record)
-        return True
+        return await self.process("vapi", event_id, event_type, provider_call_id, status)

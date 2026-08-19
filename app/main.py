@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from app.api.routes import appointments, calls, health, tools, webhooks
+from app.api.routes import agent, appointments, calls, health, tools, webhooks
 from app.core.config import get_settings
 from app.core.exceptions import DomainError
 from app.core.logging import configure_logging
@@ -24,8 +24,11 @@ async def lifespan(app: FastAPI):
     app.state.session_factory = build_session_factory(settings)
     app.state.telemetry = LangfuseTelemetry(settings)
     await create_schema(app.state.session_factory)
-    yield
-    app.state.telemetry.flush()
+    try:
+        yield
+    finally:
+        app.state.telemetry.flush()
+        await app.state.session_factory.kw["bind"].dispose()
 
 
 app = FastAPI(
@@ -35,6 +38,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(health.router)
+app.include_router(agent.router)
 app.include_router(appointments.router)
 app.include_router(calls.router)
 app.include_router(tools.router)

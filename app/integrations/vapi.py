@@ -1,20 +1,10 @@
-from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
 from app.core.config import Settings
 from app.core.exceptions import ProviderError
-
-
-@dataclass(frozen=True)
-class OutboundCallRequest:
-    customer_phone: str
-    customer_name: str
-    appointment_id: str
-    appointment_reference: str
-    appointment_type: str
-    scheduled_for: str
+from app.integrations.voice import OutboundCallRequest
 
 
 class VapiProvider:
@@ -24,13 +14,26 @@ class VapiProvider:
         self.settings, self.client = settings, client
 
     async def create_outbound_call(self, request: OutboundCallRequest) -> str:
-        if not all([self.settings.vapi_api_key, self.settings.vapi_assistant_id, self.settings.vapi_phone_number_id]):
+        if not all(
+            [
+                self.settings.vapi_api_key,
+                self.settings.vapi_assistant_id,
+                self.settings.vapi_phone_number_id,
+            ]
+        ):
             raise ProviderError("Vapi outbound calling is not configured.")
         payload: dict[str, Any] = {
             "assistantId": self.settings.vapi_assistant_id,
             "phoneNumberId": self.settings.vapi_phone_number_id,
             "customer": {"number": request.customer_phone, "name": request.customer_name},
-            "assistantOverrides": {"variableValues": {"appointment_id": request.appointment_id, "appointment_reference": request.appointment_reference, "appointment_type": request.appointment_type, "scheduled_for": request.scheduled_for}},
+            "assistantOverrides": {
+                "variableValues": {
+                    "appointment_id": request.appointment_id,
+                    "appointment_reference": request.appointment_reference,
+                    "appointment_type": request.appointment_type,
+                    "scheduled_for": request.scheduled_for,
+                }
+            },
         }
         owns_client = self.client is None
         client = self.client or httpx.AsyncClient(base_url=self.base_url, timeout=15.0)
