@@ -17,7 +17,7 @@ def response(data: CallRead) -> ApiResponse[CallRead]:
     "",
     response_model=ApiResponse[CallRead],
     status_code=status.HTTP_201_CREATED,
-    summary="Initiate an outbound appointment reminder call via Vapi",
+    summary="Initiate an outbound appointment reminder call",
 )
 async def create_call(payload: CallCreate, service: CallServiceDep) -> ApiResponse[CallRead]:
     return response(CallRead.model_validate(await service.start(payload.appointment_id)))

@@ -5,7 +5,8 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.db.session import get_session
-from app.integrations.vapi import VapiProvider
+from app.integrations.llm import LLMProvider, build_llm_provider
+from app.integrations.voice import build_voice_provider
 from app.repositories.appointment_repository import AppointmentRepository
 from app.repositories.call_repository import CallRepository
 from app.repositories.webhook_repository import WebhookRepository
@@ -31,7 +32,12 @@ AppointmentServiceDep = Annotated[AppointmentService, Depends(appointment_servic
 
 
 def call_service(request: Request, session: SessionDep) -> CallService:
-    return CallService(CallRepository(session), AppointmentService(AppointmentRepository(session)), VapiProvider(request.app.state.settings), request.app.state.telemetry)
+    return CallService(
+        CallRepository(session),
+        AppointmentService(AppointmentRepository(session)),
+        build_voice_provider(request.app.state.settings),
+        request.app.state.telemetry,
+    )
 
 
 CallServiceDep = Annotated[CallService, Depends(call_service)]
@@ -42,3 +48,10 @@ def webhook_service(session: SessionDep) -> WebhookService:
 
 
 WebhookServiceDep = Annotated[WebhookService, Depends(webhook_service)]
+
+
+def llm_provider(request: Request) -> LLMProvider:
+    return build_llm_provider(request.app.state.settings)
+
+
+LLMProviderDep = Annotated[LLMProvider, Depends(llm_provider)]
